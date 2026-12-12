@@ -16,7 +16,7 @@ $env:ADMIN_PASSWORD="uma-senha-forte-aqui"
 npm start
 ```
 
-Abra <http://localhost:3000>. O banco SQLite será criado em `data/heyfit.sqlite`. Opcionalmente defina `PORT` e `DB_PATH`. Datas operacionais usam `America/Cuiaba`. Não há `npm install`.
+Abra <http://localhost:3000>. O banco SQLite será criado em `data/heyfit.sqlite`. Opcionalmente defina `PORT`, `HOST` e `DB_PATH`. Por padrão, `HOST=127.0.0.1` limita o acesso a este computador. Datas operacionais usam `America/Cuiaba`. Não há `npm install`.
 
 ```powershell
 npm test
@@ -24,7 +24,7 @@ npm test
 
 ## TVs e acesso
 
-Em **TVs e telas**, crie uma tela e abra o link gerado no navegador da TV. Se estiver em outro aparelho na mesma rede, troque `localhost` pelo IP do computador que roda o servidor. O navegador da TV atualiza a programação a cada minuto e alterna aulas e campanhas a cada oito segundos. O link contém um token de leitura; trate-o como privado. A rede e o firewall devem permitir a conexão. O aplicativo não controla fisicamente a televisão.
+Em **TVs e telas**, crie uma tela e abra o link gerado no navegador da TV. Para acesso por outro aparelho na mesma rede, inicie o servidor com `HOST=0.0.0.0`, use uma senha administrativa forte e troque `localhost` no link pelo IP do computador que roda o servidor. O navegador da TV atualiza a programação a cada minuto e alterna aulas e campanhas a cada oito segundos. O link contém um token de leitura; trate-o como privado. A rede e o firewall devem permitir a conexão. O aplicativo não controla fisicamente a televisão.
 
 Em **Acesso e ponto**, escolha uma pessoa e simule reconhecimento facial para liberar entrada ou saída. É apenas uma validação de regras: não usa câmera nem armazena dados biométricos. Entradas e saídas da equipe compõem o ponto do dia; esta versão não calcula folha de pagamento.
 

@@ -104,5 +104,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const { server } = createApp(); server.listen(Number(process.env.PORT || 3000), () => console.log(`HeyFit em http://localhost:${process.env.PORT || 3000}`));
+  const { server } = createApp();
+  const port = Number(process.env.PORT || 3000), host = process.env.HOST || '127.0.0.1';
+  server.listen(port, host, () => console.log(`HeyFit em http://${host}:${port}`));
 }
