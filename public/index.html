@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HeyFit · Gestão da academia</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div id="login" class="login-wrap" hidden>
+    <form id="login-form" class="login-card">
+      <div class="mark">H</div><p class="eyebrow">HEYFIT</p><h1>Sua academia em ordem.</h1><p>Entre para cuidar dos alunos, cobranças e entradas.</p>
+      <label>E-mail<input name="email" type="email" autocomplete="username" required></label>
+      <label>Senha<input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Entrar <span>→</span></button><p id="login-error" class="error" role="alert"></p>
+    </form>
+  </div>
+  <div id="app" class="shell" hidden>
+    <aside class="sidebar"><div class="brand"><span class="mark small">H</span><span>heyfit<span class="brand-dot">.</span></span></div>
+      <div class="side-label">GESTÃO</div><nav id="nav"><button data-page="overview" class="active">Visão geral</button><button data-page="members">Alunos</button><button data-page="plans">Planos</button><button data-page="subscriptions">Matrículas</button><button data-page="invoices">Cobranças</button><button data-page="checkins">Entradas</button></nav>
+      <div class="sidebar-bottom"><div class="admin-avatar">A</div><div><strong>Administrador</strong><small id="admin-email"></small></div><button id="logout" title="Sair">↗</button></div>
+    </aside>
+    <main><header class="topbar"><button id="menu" aria-label="Abrir menu">☰</button><span>PAINEL DE GESTÃO</span><span id="today"></span></header><div id="notice" role="status"></div><div id="content"></div></main>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
