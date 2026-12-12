@@ -4,6 +4,7 @@ import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypt
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { initFeatures, handleFeatures, getTvPlaylist } from './features.js';
 
 const root = dirname(fileURLToPath(import.meta.url));
 const zone = 'America/Cuiaba';
@@ -31,6 +32,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
     CREATE TABLE IF NOT EXISTS subscriptions (id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id), plan_id INTEGER NOT NULL REFERENCES plans(id), start_date TEXT NOT NULL, end_date TEXT NOT NULL, price_cents INTEGER NOT NULL, duration_months INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE IF NOT EXISTS invoices (id INTEGER PRIMARY KEY, subscription_id INTEGER NOT NULL REFERENCES subscriptions(id), period_index INTEGER NOT NULL, due_date TEXT NOT NULL, amount_cents INTEGER NOT NULL, paid_at TEXT, UNIQUE(subscription_id, period_index));
     CREATE TABLE IF NOT EXISTS checkins (id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id), visit_date TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(member_id, visit_date));`);
+  initFeatures(db);
   const admin = db.prepare('SELECT id FROM admins WHERE email=?').get(emailValue(adminEmail));
   if (!admin) db.prepare('INSERT INTO admins(email,password_hash) VALUES (?,?)').run(emailValue(adminEmail), hashPassword(adminPassword));
 
@@ -52,13 +54,15 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
       const path = url.pathname;
       if (!path.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(req.method)) throw bad('Método inválido', 405);
-        const files = { '/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css' };
+        const files = { '/': 'index.html', '/app.js': 'app.js', '/features-ui.js': 'features-ui.js', '/style.css': 'style.css', '/tv': 'tv.html', '/tv.js': 'tv.js', '/tv.css': 'tv.css', '/fonts/OpenSans.ttf': 'fonts/OpenSans.ttf' };
         const name = files[path]; if (!name) throw bad('Não encontrado', 404);
-        const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' }[extname(name)];
+        const type = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.ttf': 'font/ttf' }[extname(name)];
         res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'X-Content-Type-Options': 'nosniff' });
         return res.end(req.method === 'HEAD' ? undefined : readFileSync(join(root, 'public', name)));
       }
       if (!['GET', 'HEAD'].includes(req.method)) { const origin = req.headers.origin; if (origin && new URL(origin).host !== req.headers.host) throw bad('Origem não permitida', 403); }
+      const tvMatch = /^\/api\/tv\/([a-f0-9]{48})$/.exec(path);
+      if (tvMatch && req.method === 'GET') return json(res, 200, getTvPlaylist(db, tvMatch[1], today()));
       if (path === '/api/login' && req.method === 'POST') {
         const input = await body(req); const user = one('SELECT * FROM admins WHERE email=?', emailValue(input.email));
         if (!user || !verifyPassword(String(input.password || ''), user.password_hash)) throw bad('Credenciais inválidas', 401);
@@ -70,7 +74,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
       if (path === '/api/logout' && req.method === 'POST') { const token = /(?:^|;\s*)heyfit_session=([^;]+)/.exec(req.headers.cookie || '')?.[1]; if (token) run('DELETE FROM sessions WHERE token_hash=?', digest(token)); return json(res, 200, { ok: true }, { 'Set-Cookie': cookie('', 0) }); }
       if (path === '/api/dashboard' && req.method === 'GET') {
         const d = today(); const month = d.slice(0, 7);
-        return json(res, 200, { activeMembers: one('SELECT COUNT(*) n FROM members WHERE active=1').n, activeSubscriptions: one('SELECT COUNT(*) n FROM subscriptions s JOIN members m ON m.id=s.member_id WHERE m.active=1 AND s.start_date<=? AND s.end_date>=?', d, d).n, overdueInvoices: one('SELECT COUNT(*) n FROM invoices WHERE paid_at IS NULL AND due_date<?', d).n, receivedCents: one('SELECT COALESCE(SUM(amount_cents),0) n FROM invoices WHERE paid_at LIKE ?', `${month}%`).n, checkinsToday: one('SELECT COUNT(*) n FROM checkins WHERE visit_date=?', d).n });
+        return json(res, 200, { activeMembers: one('SELECT COUNT(*) n FROM members WHERE active=1').n, activeSubscriptions: one('SELECT COUNT(*) n FROM subscriptions s JOIN members m ON m.id=s.member_id WHERE m.active=1 AND s.start_date<=? AND s.end_date>=?', d, d).n, overdueInvoices: one('SELECT COUNT(*) n FROM invoices WHERE paid_at IS NULL AND due_date<?', d).n, receivedCents: one('SELECT COALESCE(SUM(amount_cents),0) n FROM invoices WHERE paid_at LIKE ?', `${month}%`).n, checkinsToday: one('SELECT COUNT(*) n FROM checkins WHERE visit_date=?', d).n + one("SELECT COUNT(*) n FROM access_events WHERE person_type='member' AND direction='in' AND allowed=1 AND created_at>=?", new Date(Date.parse(`${d}T00:00:00-04:00`)).toISOString()).n, activeStaff: one('SELECT COUNT(*) n FROM staff WHERE active=1').n, weeklyClasses: one('SELECT COUNT(*) n FROM classes WHERE active=1').n, activeCampaigns: one('SELECT COUNT(*) n FROM campaigns WHERE active=1 AND start_date<=? AND end_date>=?', d, d).n });
       }
       if (path === '/api/members' && req.method === 'GET') return json(res, 200, all('SELECT * FROM members ORDER BY id DESC'));
       if (path === '/api/members' && req.method === 'POST') {
@@ -92,6 +96,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
       if (match && req.method === 'PATCH') { const id = positiveId(match[1]), i = invoice(id); if (!i) throw bad('Cobrança não encontrada', 404); if (i.paid_at) throw bad('Cobrança já paga', 409); run('UPDATE invoices SET paid_at=? WHERE id=?', new Date().toISOString(), id); return json(res, 200, invoice(id)); }
       if (path === '/api/checkins' && req.method === 'GET') return json(res, 200, all('SELECT c.*,m.name member_name FROM checkins c JOIN members m ON m.id=c.member_id ORDER BY c.id DESC LIMIT 100'));
       if (path === '/api/checkins' && req.method === 'POST') { const x = await body(req), id = positiveId(x.member_id), m = member(id), d = today(); if (!m) throw bad('Aluno não encontrado', 404); if (!m.active) throw bad('Aluno inativo', 409); const s = one('SELECT * FROM subscriptions WHERE member_id=? AND start_date<=? AND end_date>=? ORDER BY id DESC LIMIT 1', id, d, d); if (!s) throw bad('Aluno sem matrícula vigente', 409); if (one('SELECT i.id FROM invoices i JOIN subscriptions s ON s.id=i.subscription_id WHERE s.member_id=? AND i.paid_at IS NULL AND i.due_date<?', id, d)) throw bad('Aluno com cobrança vencida', 409); if (one('SELECT id FROM checkins WHERE member_id=? AND visit_date=?', id, d)) throw bad('Entrada já registrada hoje', 409); const checkinId = Number(run('INSERT INTO checkins(member_id,visit_date) VALUES (?,?)', id, d).lastInsertRowid); return json(res, 201, one('SELECT * FROM checkins WHERE id=?', checkinId)); }
+      if (await handleFeatures({ req, res, path, db, json, body, today: today() })) return;
       throw bad('Rota não encontrada', 404);
     } catch (e) { if (e.code?.startsWith('SQLITE_CONSTRAINT')) return json(res, 409, { error: 'Conflito de dados' }); json(res, e.status || 500, { error: e.status ? e.message : 'Erro interno' }); if (!e.status) console.error(e); }
   });
