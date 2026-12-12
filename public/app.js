@@ -1,10 +1,12 @@
 import { extraPages, renderExtra, submitExtra, actionExtra } from './features-ui.js';
+import { studentAdminPages, renderStudentAdmin, submitStudentAdmin, actionStudentAdmin, workoutItemRow } from './student-admin-ui.js';
+import { mediaFields } from './media-ui.js';
 const $ = (s) => document.querySelector(s);
 const escapeHtml = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const money = (c) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(c / 100);
 const date = (d) => d ? new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : '—';
 const localToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Cuiaba', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
-let page = 'overview', cache = {}, editing = null;
+let page = 'overview', cache = {}, editing = null, cameraStream = null, lastAccessResult = null;
 async function api(path, method = 'GET', payload) {
   const res = await fetch(`/api${path}`, { method, headers: payload ? { 'Content-Type': 'application/json' } : {}, body: payload ? JSON.stringify(payload) : undefined });
   const data = await res.json(); if (!res.ok) throw new Error(data.error || 'Erro na operação'); return data;
@@ -27,6 +29,11 @@ function render() {
   if (page === 'checkins') { const cs = cache.checkins; c.innerHTML = head('ACESSO', 'Entradas', 'Registre e consulte as entradas dos alunos.') + checkinForm() + `<div class="card"><div class="card-head"><h2>Últimas entradas</h2></div>${table(['Aluno','Data','Horário'], cs.map(i => `<tr><td><strong>${escapeHtml(i.member_name)}</strong></td><td>${date(i.visit_date)}</td><td>${new Date(`${i.created_at.replace(' ','T')}Z`).toLocaleTimeString('pt-BR',{timeZone:'America/Cuiaba',hour:'2-digit',minute:'2-digit'})}</td></tr>`))}</div>`; }
   if (extraPages.includes(page)) {
     c.innerHTML = renderExtra(page, cache, editing, { escapeHtml, date, table, pill, head, localToday });
+    if (page === 'campaigns' && $('#campaign-form')) {
+      $('#campaign-form .form-actions').insertAdjacentHTML('beforebegin',mediaFields);
+      const current = cache.campaigns.find(x => x.id === editing);
+      if (current?.image_path) $('#campaign-form .form-actions').insertAdjacentHTML('beforebegin',`<div class="full"><p class="subtitle">Imagem atual</p><img class="exercise-preview" src="${escapeHtml(current.image_path)}" alt="Imagem da campanha"></div>`);
+    }
     if (page === 'access' && cache.access.length) {
       const last = cache.access[0];
       if (last.person_type === 'staff') {
@@ -35,16 +42,77 @@ function render() {
       }
       $('#access-person').value = String(last.person_id);
     }
+    if (page === 'access') {
+      c.querySelector('.info-banner').insertAdjacentHTML('afterend',`<div class="card camera-card"><div class="card-head"><div><h2>Câmera de acesso</h2><p class="subtitle">Prévia ao vivo neste dispositivo. Nenhuma imagem é enviada ou gravada.</p></div><div class="actions"><button class="secondary" data-action="start-camera">Ligar câmera</button><button class="secondary" data-action="stop-camera">Desligar</button></div></div><div class="camera-frame"><video id="access-camera" autoplay muted playsinline></video><div id="access-result" class="camera-result">${lastAccessResult ? `${lastAccessResult.allowed ? '✓ Acesso liberado' : '✕ Acesso negado'} · ${escapeHtml(lastAccessResult.person)} · ${escapeHtml(lastAccessResult.reason)}` : 'Aguardando validação'}</div></div></div>`);
+      if (cameraStream) $('#access-camera').srcObject = cameraStream;
+    }
   }
+  if (studentAdminPages.includes(page)) c.innerHTML = renderStudentAdmin(page,cache,editing,{ head,table,pill });
 }
 function membersTable(ms) { return table(['Aluno','E-mail','Telefone','Status',''], ms.map(m => `<tr><td><strong>${escapeHtml(m.name)}</strong></td><td>${escapeHtml(m.email)}</td><td>${escapeHtml(m.phone)}</td><td>${pill(m.active ? 'Ativo' : 'Inativo', m.active ? '' : 'off')}</td><td><button class="inline-btn" data-action="edit" data-id="${m.id}">Editar</button><button class="inline-btn" data-action="toggle" data-id="${m.id}">${m.active ? 'Desativar' : 'Ativar'}</button></td></tr>`)); }
-async function load() { const paths = ['/dashboard','/members','/plans','/subscriptions','/invoices','/checkins','/staff','/access','/timeclock','/classes','/campaigns','/screens']; const values = await Promise.all(paths.map(p => api(p))); cache = Object.fromEntries(paths.map((p,i) => [p.slice(1),values[i]])); render(); }
-async function start() { try { const me = await api('/me'); $('#admin-email').textContent = me.email; $('#today').textContent = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Cuiaba', day: '2-digit', month: 'long', year: 'numeric' }); $('#login').hidden = true; $('#app').hidden = false; await load(); } catch { $('#login').hidden = false; $('#app').hidden = true; } }
+async function load() { const paths = ['/dashboard','/members','/plans','/subscriptions','/invoices','/checkins','/staff','/access','/timeclock','/classes','/campaigns','/screens','/profile','/profiles','/exercises','/workouts','/student-feedback','/reward-requests']; const values = await Promise.all(paths.map(p => api(p))); cache = Object.fromEntries(paths.map((p,i) => [p.slice(1),values[i]])); $('#admin-name').textContent = cache.profile.display_name; $('#admin-avatar').textContent = cache.profile.display_name.charAt(0).toUpperCase(); render(); }
+async function start() { try { const me = await api('/me'); $('#admin-email').textContent = me.email; $('#admin-name').textContent = me.display_name; $('#admin-avatar').textContent = me.display_name.charAt(0).toUpperCase(); $('#today').textContent = new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Cuiaba', day: '2-digit', month: 'long', year: 'numeric' }); $('#login').hidden = true; $('#app').hidden = false; await load(); } catch { $('#login').hidden = false; $('#app').hidden = true; } }
 $('#login-form').addEventListener('submit', async e => { e.preventDefault(); const data = Object.fromEntries(new FormData(e.currentTarget)); try { await api('/login','POST',data); $('#login-error').textContent = ''; await start(); } catch(err) { $('#login-error').textContent = err.message; } });
-$('#logout').addEventListener('click', async () => { await api('/logout','POST'); page = 'overview'; editing = null; await start(); });
+$('#logout').addEventListener('click', async () => { stopCamera(); await api('/logout','POST'); page = 'overview'; editing = null; await start(); });
 $('#menu').addEventListener('click', () => $('.sidebar').classList.toggle('open'));
-document.addEventListener('click', async e => { const nav = e.target.closest('[data-page]'); if (nav) { page = nav.dataset.page; editing = null; document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.page === page)); $('.sidebar').classList.remove('open'); render(); return; } const button = e.target.closest('[data-action]'); if (!button) return; const action = button.dataset.action, id = Number(button.dataset.id); try { if (action === 'new') editing = 'new'; if (action === 'edit') editing = id; if (action === 'cancel') editing = null; if (action === 'toggle' && ['members','plans'].includes(page)) { const list = page === 'members' ? cache.members : cache.plans; const item = list.find(x => x.id === id); await api(`/${page}/${id}`,'PATCH',{active: !item.active}); notice('Status atualizado'); await load(); return; } if (action === 'pay') { await api(`/invoices/${id}/pay`,'PATCH'); notice('Pagamento registrado'); await load(); return; } if (action === 'generate') { const result = await api('/billing/generate','POST'); notice(`${result.created} cobrança(s) gerada(s)`); await load(); return; } if (extraPages.includes(page) && !['new','edit','cancel'].includes(action)) { const message = await actionExtra(action,page,id,cache,api); if (message) notice(message); if (action === 'toggle') await load(); return; } render(); } catch(err) { notice(err.message,true); } });
+$('#more-menu').addEventListener('click', () => $('.sidebar').classList.toggle('open'));
+function stopCamera() { cameraStream?.getTracks().forEach(track => track.stop()); cameraStream = null; if ($('#access-camera')) $('#access-camera').srcObject = null; }
+document.addEventListener('click', async e => {
+  const nav = e.target.closest('[data-page]');
+  if (nav) {
+    if (page === 'access' && nav.dataset.page !== 'access') stopCamera();
+    page = nav.dataset.page; editing = null;
+    document.querySelectorAll('[data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+    $('.sidebar').classList.remove('open'); render(); return;
+  }
+  const button = e.target.closest('[data-action]'); if (!button) return;
+  const action = button.dataset.action, id = Number(button.dataset.id);
+  try {
+    if (action === 'start-camera') {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('Câmera requer localhost ou HTTPS');
+      stopCamera(); cameraStream = await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+      $('#access-camera').srcObject = cameraStream; notice('Câmera ligada'); return;
+    }
+    if (action === 'stop-camera') { stopCamera(); notice('Câmera desligada'); return; }
+    if (action === 'add-workout-item') { $('#workout-items').insertAdjacentHTML('beforeend',workoutItemRow(cache.exercises)); return; }
+    if (action === 'remove-workout-item') { if (document.querySelectorAll('.workout-item').length > 1) button.closest('.workout-item').remove(); return; }
+    if (action === 'new') editing = 'new';
+    if (action === 'edit') editing = id;
+    if (action === 'cancel') editing = null;
+    if (action === 'toggle' && ['members','plans'].includes(page)) {
+      const item = cache[page].find(x => x.id === id);
+      await api(`/${page}/${id}`,'PATCH',{active:!item.active}); notice('Status atualizado'); await load(); return;
+    }
+    if (action === 'pay') { await api(`/invoices/${id}/pay`,'PATCH'); notice('Pagamento registrado'); await load(); return; }
+    if (action === 'generate') { const result = await api('/billing/generate','POST'); notice(`${result.created} cobrança(s) gerada(s)`); await load(); return; }
+    if (extraPages.includes(page) && !['new','edit','cancel'].includes(action)) {
+      const message = await actionExtra(action,page,id,cache,api); if (message) notice(message);
+      if (action === 'toggle') await load(); return;
+    }
+    if (studentAdminPages.includes(page) && !['new','edit','cancel'].includes(action)) {
+      const message = await actionStudentAdmin(action,page,id,cache,api); if (message) notice(message);
+      if (message) await load(); return;
+    }
+    render();
+  } catch(error) { notice(error.message,true); }
+});
 document.addEventListener('input', e => { if (e.target.id === 'search') { const q = e.target.value.trim().toLowerCase(); $('#member-table').innerHTML = membersTable(cache.members.filter(m => `${m.name} ${m.email}`.toLowerCase().includes(q))); } });
 document.addEventListener('change', e => { if (e.target.id === 'access-kind') { const options = e.target.value === 'member' ? $('#member-options').innerHTML : $('#staff-options').innerHTML; $('#access-person').innerHTML = '<option value="">Selecione</option>' + options; } });
-document.addEventListener('submit', async e => { if (!['member-form','plan-form','subscription-form','checkin-form','staff-form','class-form','campaign-form','screen-form','access-form'].includes(e.target.id)) return; e.preventDefault(); const f = e.target, x = Object.fromEntries(new FormData(f)), id = f.dataset.id; try { let result; if (f.id === 'member-form') await api(`/members${id ? `/${id}` : ''}`,id ? 'PATCH' : 'POST',x); if (f.id === 'plan-form') await api(`/plans${id ? `/${id}` : ''}`,id ? 'PATCH' : 'POST',{ name:x.name, price_cents:Math.round(Number(x.price) * 100), duration_months:Number(x.duration_months) }); if (f.id === 'subscription-form') await api('/subscriptions','POST',{ member_id:Number(x.member_id), plan_id:Number(x.plan_id), start_date:x.start_date }); if (f.id === 'checkin-form') await api('/checkins','POST',{ member_id:Number(x.member_id) }); if (extraPages.includes(page)) result = await submitExtra(f,x,api,e.submitter); editing = null; notice(f.id === 'access-form' ? result.message : 'Registro salvo com sucesso', f.id === 'access-form' && result.allowed === false); await load(); } catch(err) { notice(err.message,true); } });
+document.addEventListener('submit', async e => {
+  const allowed = ['member-form','plan-form','subscription-form','checkin-form','staff-form','class-form','campaign-form','screen-form','access-form','admin-profile-form','student-account-form','exercise-form','workout-form'];
+  if (!allowed.includes(e.target.id)) return;
+  e.preventDefault(); const f = e.target, x = Object.fromEntries(new FormData(f)), id = f.dataset.id;
+  try {
+    let result;
+    const person = f.id === 'access-form' ? $('#access-person').selectedOptions[0]?.textContent : null;
+    if (f.id === 'member-form') await api(`/members${id ? `/${id}` : ''}`,id ? 'PATCH' : 'POST',x);
+    if (f.id === 'plan-form') await api(`/plans${id ? `/${id}` : ''}`,id ? 'PATCH' : 'POST',{ name:x.name, price_cents:Math.round(Number(x.price) * 100), duration_months:Number(x.duration_months) });
+    if (f.id === 'subscription-form') await api('/subscriptions','POST',{ member_id:Number(x.member_id), plan_id:Number(x.plan_id), start_date:x.start_date });
+    if (f.id === 'checkin-form') await api('/checkins','POST',{ member_id:Number(x.member_id) });
+    if (extraPages.includes(page)) result = await submitExtra(f,x,api,e.submitter);
+    if (studentAdminPages.includes(page)) result = await submitStudentAdmin(f,x,api);
+    if (f.id === 'access-form') lastAccessResult = {allowed:result.allowed,person,reason:result.message};
+    editing = null; notice(f.id === 'access-form' ? result.message : 'Registro salvo com sucesso', f.id === 'access-form' && result.allowed === false); await load();
+  } catch(error) { notice(error.message,true); }
+});
 start();

@@ -55,12 +55,13 @@ export function initFeatures(db) {
       token TEXT NOT NULL UNIQUE, active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))
     );
   `);
+  if (!db.prepare('PRAGMA table_info(campaigns)').all().some(c => c.name === 'image_path')) db.exec('ALTER TABLE campaigns ADD COLUMN image_path TEXT');
 }
 
 export function getTvPlaylist(db, token, today) {
   const screen = db.prepare('SELECT id,name,mode FROM screens WHERE token=? AND active=1').get(token);
   if (!screen) throw fail('Tela não encontrada ou desativada', 404);
-  const campaigns = screen.mode === 'classes' ? [] : db.prepare('SELECT id,title,message FROM campaigns WHERE active=1 AND start_date<=? AND end_date>=? ORDER BY priority DESC,id DESC').all(today, today);
+  const campaigns = screen.mode === 'classes' ? [] : db.prepare('SELECT id,title,message,image_path FROM campaigns WHERE active=1 AND start_date<=? AND end_date>=? ORDER BY priority DESC,id DESC').all(today, today);
   const classes = screen.mode === 'ads' ? [] : db.prepare("SELECT c.id,c.name,c.day_of_week,c.start_time,c.end_time,c.room,s.name trainer_name FROM classes c JOIN staff s ON s.id=c.trainer_id WHERE c.active=1 AND s.active=1 ORDER BY c.day_of_week,c.start_time,c.id").all();
   return { screen, campaigns, classes, updated_at: new Date().toISOString() };
 }
@@ -70,6 +71,7 @@ export async function handleFeatures({ req, res, path, db, json, body, today }) 
   const all = (sql, ...args) => db.prepare(sql).all(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const done = (status, result) => { json(res, status, result); return true; };
+  const campaignImage = (value) => { if (!value) return null; if (typeof value !== 'string' || !/^\/media\/[a-f0-9]{40}\.(png|jpg|webp|gif)$/.test(value) || !get('SELECT id FROM media_uploads WHERE path=?',value)) throw fail('Imagem inválida'); return value; };
   let match;
 
   if (path === '/api/staff' && req.method === 'GET') return done(200, all('SELECT * FROM staff ORDER BY id DESC'));
@@ -168,17 +170,17 @@ export async function handleFeatures({ req, res, path, db, json, body, today }) 
     const x = await body(req), title = text(x.title,'Título'), message = text(x.message,'Mensagem',500);
     if (!date(x.start_date) || !date(x.end_date) || x.start_date > x.end_date) throw fail('Período inválido');
     const priority = Number(x.priority ?? 0); if (!Number.isInteger(priority) || priority < 0 || priority > 100) throw fail('Prioridade inválida');
-    const campaignId = Number(run('INSERT INTO campaigns(title,message,start_date,end_date,priority) VALUES (?,?,?,?,?)', title, message, x.start_date, x.end_date, priority).lastInsertRowid);
+    const campaignId = Number(run('INSERT INTO campaigns(title,message,start_date,end_date,priority,image_path) VALUES (?,?,?,?,?,?)', title, message, x.start_date, x.end_date, priority,campaignImage(x.image_path)).lastInsertRowid);
     return done(201, get('SELECT * FROM campaigns WHERE id=?', campaignId));
   }
   match = /^\/api\/campaigns\/(\d+)$/.exec(path);
   if (match && req.method === 'PATCH') {
     const campaignId = id(match[1]), old = get('SELECT * FROM campaigns WHERE id=?', campaignId); if (!old) throw fail('Campanha não encontrada', 404);
     const x = await body(req), next = { ...old, ...x };
-    if (Object.keys(x).some(k => !['title','message','start_date','end_date','priority','active'].includes(k))) throw fail('Campo inválido');
+    if (Object.keys(x).some(k => !['title','message','start_date','end_date','priority','active','image_path'].includes(k))) throw fail('Campo inválido');
     if (!date(next.start_date) || !date(next.end_date) || next.start_date > next.end_date) throw fail('Período inválido');
     const priority = Number(next.priority); if (!Number.isInteger(priority) || priority < 0 || priority > 100) throw fail('Prioridade inválida');
-    run('UPDATE campaigns SET title=?,message=?,start_date=?,end_date=?,priority=?,active=? WHERE id=?', text(next.title,'Título'), text(next.message,'Mensagem',500), next.start_date, next.end_date, priority, 'active' in x ? boolean(x.active) : old.active, campaignId);
+    run('UPDATE campaigns SET title=?,message=?,start_date=?,end_date=?,priority=?,active=?,image_path=? WHERE id=?', text(next.title,'Título'), text(next.message,'Mensagem',500), next.start_date, next.end_date, priority, 'active' in x ? boolean(x.active) : old.active,campaignImage(next.image_path), campaignId);
     return done(200, get('SELECT * FROM campaigns WHERE id=?', campaignId));
   }
 
