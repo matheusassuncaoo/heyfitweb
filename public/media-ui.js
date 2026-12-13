@@ -2,7 +2,7 @@ export async function uploadSelectedMedia(form, api) {
   const file = form.querySelector('input[name="media_file"]')?.files?.[0];
   if (!file) return null;
   if (file.size > 5_000_000) throw new Error('A imagem deve ter até 5 MB');
-  const license = form.querySelector('select[name="media_license"]')?.value;
+  const license = form.querySelector('[name="media_license"]')?.value;
   const attribution = form.querySelector('input[name="attribution"]')?.value || '';
   if (!license) throw new Error('Informe a licença ou titularidade da mídia');
   const data = await new Promise((resolve,reject) => {

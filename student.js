@@ -40,7 +40,7 @@ function studentFromCookie(db, req, digest) {
   return db.prepare('SELECT m.id,m.name,m.email,m.active FROM student_sessions s JOIN members m ON m.id=s.member_id WHERE s.token_hash=? AND s.expires_at>?').get(digest(token),Date.now()) || null;
 }
 
-export async function handleStudentPublic({ req, res, path, db, json, body, today, hashPassword, verifyPassword, digest }) {
+export async function handleStudentPublic({ req, res, path, db, json, body, today, hashPassword, verifyPassword, digest, subscribeLive }) {
   if (!path.startsWith('/api/student/')) return false;
   const get = (sql,...args) => db.prepare(sql).get(...args), all = (sql,...args) => db.prepare(sql).all(...args), run = (sql,...args) => db.prepare(sql).run(...args);
   const done = (status,result,headers={}) => { json(res,status,result,headers); return true; };
@@ -54,6 +54,7 @@ export async function handleStudentPublic({ req, res, path, db, json, body, toda
   }
   const student = studentFromCookie(db,req,digest);
   if (!student || !student.active) throw fail('Entre como aluno para continuar',401);
+  if (path === '/api/student/events' && req.method === 'GET') { subscribeLive(req,res,'student'); return true; }
   if (path === '/api/student/logout' && req.method === 'POST') {
     const token = /(?:^|;\s*)heyfit_student=([^;]+)/.exec(req.headers.cookie || '')?.[1];
     if (token) run('DELETE FROM student_sessions WHERE token_hash=?',digest(token));

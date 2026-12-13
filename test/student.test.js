@@ -35,6 +35,13 @@ test('portal separa alunos, limita vagas e pontos e serve mídia licenciada', as
     const media=await call('/media','POST',{base64:png,mime:'image/png',license:'cc0',attribution:''});
     assert.equal(media.status,201); assert.match(media.body.path,/^\/media\//);
     const file=await fetch(`${base}${media.body.path}`); assert.equal(file.status,200); assert.match(file.headers.get('content-type'),/image\/png/);
+    assert.equal((await call(`/members/${members[0].id}`,'PATCH',{photo_path:media.body.path})).body.photo_path,media.body.path);
+    const access=(await call('/access','POST',{person_type:'member',person_id:members[0].id,direction:'in'})).body;
+    assert.equal(access.allowed,true);
+    assert.equal(access.person_name,'Ana');
+    assert.equal(access.photo_path,media.body.path);
+    assert.equal(access.registration_number,1);
+    assert.equal((await call('/access')).body[0].registration_number,1);
     const exercise=(await call('/exercises','POST',{name:'Leg press',machine:'Leg press 45°',muscles:'Pernas',instructions:'Ajuste o banco e mova com controle.',media_path:media.body.path})).body;
     const workout=(await call('/workouts','POST',{member_id:members[0].id,trainer_id:trainer.id,title:'Perna A',focus:'pernas',day_of_week:day,items:[{exercise_id:exercise.id,sets:3,reps:'12',rest_seconds:60}]})).body;
     assert.equal(workout.items[0].media_path,media.body.path);

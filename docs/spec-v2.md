@@ -23,8 +23,11 @@ Esta especificação amplia [o MVP inicial](spec.md). A ordem de trabalho é: re
 | IMC-01 | Aluno registra peso e altura uma vez por mês (editável no mês) e vê o IMC calculado. Sem categoria, diagnóstico ou prescrição. |
 | FDB-01 | Aluno registra nota, músculo de interesse e comentário; admin consulta. Sugestões destacam treinos já atribuídos com o foco informado, sem alterar a prescrição. |
 | CAM-01 | Admin pode ligar câmera após gesto explícito; navegador pede permissão. A imagem permanece no dispositivo, sem gravação ou identificação automática. Resultado do acesso aparece sobre a prévia após validação de cadastro. |
+| CAM-02 | Acesso mostra foto cadastrada, nome e número da matrícula sob a câmera. Ao validar, o navegador fala a decisão em português com voz feminina quando disponível e oferece botão para repetir. |
 | MID-01 | Admin envia PNG, JPEG, WebP ou GIF até 5 MB para campanhas/exercícios e informa titularidade/licença. Arquivo é servido localmente com tipo seguro. |
 | TV-02 | Campanha com imagem produz um slide visual e um slide de texto; TV continua atualizando sem recarregar manualmente. |
+| TV-03 | A imagem aparece inteira, sem título sobreposto; o texto da campanha fica no slide seguinte. Mudanças de aulas e campanhas são enviadas à TV por eventos do servidor assim que a gravação termina. |
+| LIVE-01 | Painel e portal do aluno recebem eventos de alteração e recarregam seus dados sem atualizar a página; formulários em edição preservam a digitação. |
 | MOB-01 | Portal do aluno é pensado para tela estreita; painel admin tem navegação inferior e formulários utilizáveis em telefone. |
 
 ## Regras e limites

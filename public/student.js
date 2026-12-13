@@ -5,6 +5,7 @@ const date = value => new Date(`${value}T12:00:00Z`).toLocaleDateString('pt-BR',
 const shortDate = value => new Date(`${value}T12:00:00Z`).toLocaleDateString('pt-BR',{timeZone:'UTC',day:'2-digit',month:'short'});
 const weekdays = ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
 let data = null, view = 'today', openWorkout = null;
+let liveSource = null, liveTimer = null, livePending = false;
 async function api(path,method='GET',payload) {
   const response = await fetch(`/api/student${path}`,{method,headers:payload?{'Content-Type':'application/json'}:{},body:payload?JSON.stringify(payload):undefined});
   const result = await response.json(); if (!response.ok) throw new Error(result.error || 'Falha na operação'); return result;
@@ -53,9 +54,26 @@ function render() {
   $('#student-content').innerHTML=({today:renderToday,classes:renderClasses,workouts:renderWorkouts,evolution:renderEvolution,profile:renderProfile}[view]||renderToday)();
 }
 async function refresh() { data=await api('/home'); render(); }
+function connectLive() {
+  if (liveSource || !window.EventSource) return;
+  liveSource = new EventSource('/api/student/events');
+  liveSource.addEventListener('update', () => {
+    clearTimeout(liveTimer);
+    liveTimer = setTimeout(() => {
+      if (document.hidden || document.activeElement?.closest('#student-content form')) { livePending = true; return; }
+      livePending = false; refresh().catch(() => {});
+    }, 120);
+  });
+}
+function flushLive() {
+  if (!livePending || document.hidden || document.activeElement?.closest('#student-content form')) return;
+  livePending = false; refresh().catch(() => {});
+}
+document.addEventListener('focusout', () => setTimeout(flushLive, 0));
+document.addEventListener('visibilitychange', flushLive);
 async function start() {
-  try { await api('/me'); $('#student-login').hidden=true; $('#student-app').hidden=false; await refresh(); }
-  catch { $('#student-login').hidden=false; $('#student-app').hidden=true; }
+  try { await api('/me'); $('#student-login').hidden=true; $('#student-app').hidden=false; await refresh(); connectLive(); }
+  catch { liveSource?.close(); liveSource=null; $('#student-login').hidden=false; $('#student-app').hidden=true; }
 }
 $('#student-login-form').addEventListener('submit',async event=>{
   event.preventDefault(); const input=Object.fromEntries(new FormData(event.target));
@@ -71,7 +89,7 @@ document.addEventListener('click',async event=>{
   try {
     const action=button.dataset.action;
     if (action==='back-workouts') { openWorkout=null; render(); return; }
-    if (action==='logout') { await api('/logout','POST'); data=null; view='today'; await start(); return; }
+    if (action==='logout') { liveSource?.close(); liveSource=null; await api('/logout','POST'); data=null; view='today'; await start(); return; }
     if (action==='book'||action==='cancel') { await api(`/classes/${button.dataset.id}/${action}`,'POST',{date:button.dataset.date}); notice(action==='book'?'Vaga reservada':'Reserva cancelada'); }
     if (action==='complete') { await api(`/workouts/${button.dataset.id}/complete`,'POST'); notice('Treino concluído! +10 pontos'); }
     if (action==='reward') { await api('/rewards/request','POST'); notice('Desconto solicitado'); }

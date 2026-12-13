@@ -26,6 +26,29 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
   if (!adminEmail || !adminPassword || adminPassword.length < 12) throw new Error('Defina ADMIN_EMAIL e ADMIN_PASSWORD com pelo menos 12 caracteres.');
   if (dbPath !== ':memory:') mkdirSync(dirname(resolve(dbPath)), { recursive: true });
   const db = new DatabaseSync(dbPath);
+  const liveClients = new Set();
+  let liveRevision = 0;
+  const subscribeLive = (req, res, scope) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'Connection': 'keep-alive',
+      'X-Accel-Buffering': 'no'
+    });
+    res.write(`retry: 1000\nevent: ready\ndata: ${JSON.stringify({ revision: liveRevision })}\n\n`);
+    const client = { res, scope };
+    liveClients.add(client);
+    const heartbeat = setInterval(() => res.write(': heartbeat\n\n'), 20000);
+    res.on('close', () => { clearInterval(heartbeat); liveClients.delete(client); });
+  };
+  const publishLive = (path) => {
+    liveRevision++;
+    const data = `event: update\ndata: ${JSON.stringify({ revision: liveRevision, path })}\n\n`;
+    for (const client of liveClients) {
+      if (client.scope === 'tv' && !/^\/api\/(campaigns|classes|screens|staff|media)/.test(path)) continue;
+      client.res.write(data);
+    }
+  };
   db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL;
     CREATE TABLE IF NOT EXISTS admins (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, admin_id INTEGER NOT NULL REFERENCES admins(id), expires_at INTEGER NOT NULL);
@@ -36,6 +59,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
     CREATE TABLE IF NOT EXISTS checkins (id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL REFERENCES members(id), visit_date TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(member_id, visit_date));`);
   initFeatures(db);
   initMedia(db,mediaDir);
+  if (!db.prepare('PRAGMA table_info(members)').all().some(column => column.name === 'photo_path')) db.exec('ALTER TABLE members ADD COLUMN photo_path TEXT');
   const admin = db.prepare('SELECT id FROM admins WHERE email=?').get(emailValue(adminEmail));
   if (!admin) db.prepare('INSERT INTO admins(email,password_hash) VALUES (?,?)').run(emailValue(adminEmail), hashPassword(adminPassword));
   initStudent(db,adminName);
@@ -48,6 +72,11 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
   const one = (sql, ...args) => db.prepare(sql).get(...args);
   const run = (sql, ...args) => db.prepare(sql).run(...args);
   const member = (id) => one('SELECT * FROM members WHERE id=?', id);
+  const memberPhoto = (path) => {
+    if (path == null || path === '') return null;
+    if (typeof path !== 'string' || !/^\/media\/[a-f0-9]{40}\.(png|jpg|webp)$/.test(path) || !one('SELECT id FROM media_uploads WHERE path=?', path)) throw bad('Foto inválida');
+    return path;
+  };
   const plan = (id) => one('SELECT * FROM plans WHERE id=?', id);
   const invoice = (id) => one('SELECT * FROM invoices WHERE id=?', id);
   const generateFor = (s, through) => { let count = 0; for (let i = 0; i < s.duration_months; i++) { const due = addMonths(s.start_date, i); if (due > through || due > s.end_date) break; count += Number(run('INSERT OR IGNORE INTO invoices(subscription_id,period_index,due_date,amount_cents) VALUES (?,?,?,?)', s.id, i, due, s.price_cents).changes); } return count; };
@@ -56,6 +85,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
     try {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
+      if (!['GET','HEAD','OPTIONS'].includes(req.method)) res.on('finish', () => { if (res.statusCode >= 200 && res.statusCode < 300 && !/\/login$|\/logout$/.test(path)) publishLive(path); });
       if (!path.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(req.method)) throw bad('Método inválido', 405);
         if (path.startsWith('/media/')) { const file = readMedia(mediaDir,path); if (!file) throw bad('Mídia não encontrada',404); res.writeHead(200,{ 'Content-Type':file.type,'X-Content-Type-Options':'nosniff','Cache-Control':'public, max-age=86400' }); return res.end(req.method === 'HEAD' ? undefined : file.bytes); }
@@ -68,7 +98,9 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
       if (!['GET', 'HEAD'].includes(req.method)) { const origin = req.headers.origin; if (origin && new URL(origin).host !== req.headers.host) throw bad('Origem não permitida', 403); }
       const tvMatch = /^\/api\/tv\/([a-f0-9]{48})$/.exec(path);
       if (tvMatch && req.method === 'GET') return json(res, 200, getTvPlaylist(db, tvMatch[1], today()));
-      if (await handleStudentPublic({req,res,path,db,json,body,today:today(),hashPassword,verifyPassword,digest})) return;
+      const tvEventsMatch = /^\/api\/tv\/([a-f0-9]{48})\/events$/.exec(path);
+      if (tvEventsMatch && req.method === 'GET') { getTvPlaylist(db, tvEventsMatch[1], today()); return subscribeLive(req,res,'tv'); }
+      if (await handleStudentPublic({req,res,path,db,json,body,today:today(),hashPassword,verifyPassword,digest,subscribeLive})) return;
       if (path === '/api/login' && req.method === 'POST') {
         const input = await body(req); const user = one('SELECT * FROM admins WHERE email=?', emailValue(input.email));
         if (!user || !verifyPassword(String(input.password || ''), user.password_hash)) throw bad('Credenciais inválidas', 401);
@@ -76,6 +108,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
         return json(res, 200, { email: user.email, display_name:user.display_name }, { 'Set-Cookie': cookie(token, 604800) });
       }
       const user = currentAdmin(req); if (!user) throw bad('Faça login para continuar', 401);
+      if (path === '/api/events' && req.method === 'GET') return subscribeLive(req,res,'admin');
       if (path === '/api/me' && req.method === 'GET') return json(res, 200, user);
       if (path === '/api/logout' && req.method === 'POST') { const token = /(?:^|;\s*)heyfit_session=([^;]+)/.exec(req.headers.cookie || '')?.[1]; if (token) run('DELETE FROM sessions WHERE token_hash=?', digest(token)); return json(res, 200, { ok: true }, { 'Set-Cookie': cookie('', 0) }); }
       if (path === '/api/media' && req.method === 'POST') return uploadMedia({req,res,db,body,json,mediaDir});
@@ -87,10 +120,10 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
       if (path === '/api/members' && req.method === 'POST') {
         const x = await body(req); const name = requiredText(x.name, 'Nome'); const email = emailValue(x.email); const phone = requiredText(x.phone, 'Telefone', 30);
         if (one('SELECT id FROM members WHERE email=?', email)) throw bad('E-mail já cadastrado', 409);
-        const id = Number(run('INSERT INTO members(name,email,phone) VALUES (?,?,?)', name, email, phone).lastInsertRowid); return json(res, 201, member(id));
+        const id = Number(run('INSERT INTO members(name,email,phone,photo_path) VALUES (?,?,?,?)', name, email, phone, memberPhoto(x.photo_path)).lastInsertRowid); return json(res, 201, member(id));
       }
       let match = /^\/api\/members\/(\d+)$/.exec(path);
-      if (match && req.method === 'PATCH') { const id = positiveId(match[1]); if (!member(id)) throw bad('Aluno não encontrado', 404); const x = await body(req); const fields = []; const values = []; if ('name' in x) { fields.push('name=?'); values.push(requiredText(x.name, 'Nome')); } if ('email' in x) { const email = emailValue(x.email); if (one('SELECT id FROM members WHERE email=? AND id<>?', email, id)) throw bad('E-mail já cadastrado', 409); fields.push('email=?'); values.push(email); } if ('phone' in x) { fields.push('phone=?'); values.push(requiredText(x.phone, 'Telefone', 30)); } if ('active' in x) { if (typeof x.active !== 'boolean') throw bad('Ativo deve ser booleano'); fields.push('active=?'); values.push(Number(x.active)); } if (!fields.length) throw bad('Nenhum campo enviado'); run(`UPDATE members SET ${fields.join(',')} WHERE id=?`, ...values, id); return json(res, 200, member(id)); }
+      if (match && req.method === 'PATCH') { const id = positiveId(match[1]); if (!member(id)) throw bad('Aluno não encontrado', 404); const x = await body(req); const fields = []; const values = []; if ('name' in x) { fields.push('name=?'); values.push(requiredText(x.name, 'Nome')); } if ('email' in x) { const email = emailValue(x.email); if (one('SELECT id FROM members WHERE email=? AND id<>?', email, id)) throw bad('E-mail já cadastrado', 409); fields.push('email=?'); values.push(email); } if ('phone' in x) { fields.push('phone=?'); values.push(requiredText(x.phone, 'Telefone', 30)); } if ('photo_path' in x) { fields.push('photo_path=?'); values.push(memberPhoto(x.photo_path)); } if ('active' in x) { if (typeof x.active !== 'boolean') throw bad('Ativo deve ser booleano'); fields.push('active=?'); values.push(Number(x.active)); } if (!fields.length) throw bad('Nenhum campo enviado'); run(`UPDATE members SET ${fields.join(',')} WHERE id=?`, ...values, id); return json(res, 200, member(id)); }
       if (path === '/api/plans' && req.method === 'GET') return json(res, 200, all('SELECT * FROM plans ORDER BY id DESC'));
       if (path === '/api/plans' && req.method === 'POST') { const x = await body(req); const name = requiredText(x.name, 'Nome'); const price = Number(x.price_cents), duration = Number(x.duration_months); if (!Number.isSafeInteger(price) || price < 1) throw bad('Preço inválido'); if (!Number.isInteger(duration) || duration < 1 || duration > 36) throw bad('Duração deve ser de 1 a 36 meses'); const id = Number(run('INSERT INTO plans(name,price_cents,duration_months) VALUES (?,?,?)', name, price, duration).lastInsertRowid); return json(res, 201, plan(id)); }
       match = /^\/api\/plans\/(\d+)$/.exec(path);
@@ -106,7 +139,7 @@ export function createApp({ dbPath = process.env.DB_PATH || join(root, 'data', '
       if (await handleStudentAdmin({req,res,path,db,json,body,hashPassword,adminId:user.id})) return;
       if (await handleFeatures({ req, res, path, db, json, body, today: today() })) return;
       throw bad('Rota não encontrada', 404);
-    } catch (e) { if (e.code?.startsWith('SQLITE_CONSTRAINT')) return json(res, 409, { error: 'Conflito de dados' }); json(res, e.status || 500, { error: e.status ? e.message : 'Erro interno' }); if (!e.status) console.error(e); }
+    } catch (e) { if (res.headersSent) { res.destroy(); console.error(e); return; } if (e.code?.startsWith('SQLITE_CONSTRAINT')) return json(res, 409, { error: 'Conflito de dados' }); json(res, e.status || 500, { error: e.status ? e.message : 'Erro interno' }); if (!e.status) console.error(e); }
   });
   return { server, db };
 }

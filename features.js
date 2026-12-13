@@ -100,7 +100,11 @@ export async function handleFeatures({ req, res, path, db, json, body, today }) 
   }
 
   if (path === '/api/access' && req.method === 'GET') {
-    const events = all('SELECT * FROM access_events ORDER BY id DESC LIMIT 100').map(event => ({ ...event, person_name: get(`SELECT name FROM ${event.person_type === 'member' ? 'members' : 'staff'} WHERE id=?`, event.person_id)?.name || 'Desconhecido' }));
+    const events = all('SELECT * FROM access_events ORDER BY id DESC LIMIT 100').map(event => {
+      const person = get(`SELECT name${event.person_type === 'member' ? ',photo_path' : ''} FROM ${event.person_type === 'member' ? 'members' : 'staff'} WHERE id=?`, event.person_id);
+      const enrollment = event.person_type === 'member' ? get('SELECT id FROM subscriptions WHERE member_id=? ORDER BY id DESC LIMIT 1',event.person_id) : null;
+      return { ...event, person_name:person?.name || 'Desconhecido', photo_path:person?.photo_path || null, registration_number:enrollment?.id || null };
+    });
     return done(200, events);
   }
   if (path === '/api/access' && req.method === 'POST') {
@@ -120,7 +124,8 @@ export async function handleFeatures({ req, res, path, db, json, body, today }) 
     } else if (last?.direction !== 'in') reason = 'Pessoa não está dentro';
     const allowed = reason === 'Acesso liberado';
     const eventId = Number(run('INSERT INTO access_events(person_type,person_id,direction,method,allowed,reason,created_at) VALUES (?,?,?,?,?,?,?)', x.person_type, personId, x.direction, 'face_simulation', Number(allowed), reason, new Date().toISOString()).lastInsertRowid);
-    return done(200, { allowed, message: reason, event: get('SELECT * FROM access_events WHERE id=?', eventId) });
+    const enrollment = x.person_type === 'member' ? get('SELECT id FROM subscriptions WHERE member_id=? ORDER BY id DESC LIMIT 1',personId) : null;
+    return done(200, { allowed, message: reason, person_name:person.name, photo_path:person.photo_path || null, registration_number:enrollment?.id || null, person_type:x.person_type, direction:x.direction, event: get('SELECT * FROM access_events WHERE id=?', eventId) });
   }
   if (path === '/api/timeclock' && req.method === 'GET') {
     const staff = all('SELECT id,name,role,position,active FROM staff ORDER BY name');

@@ -47,6 +47,12 @@ const banner=readFileSync(bannerSource), name=`${createHash('sha256').update(ban
 const mediaPath=`/media/${name}`;
 if (!existsSync(join(mediaDir,name))) copyFileSync(bannerSource,join(mediaDir,name));
 run('INSERT OR IGNORE INTO media_uploads(path,mime,license,attribution) VALUES (?,?,?,?)',mediaPath,'image/png','cc0','Arte original HeyFit · CC0');
+const avatarSource=join(process.cwd(),'public','demo','camila-avatar.png');
+const avatar=readFileSync(avatarSource), avatarName=`${createHash('sha256').update(avatar).digest('hex').slice(0,40)}.png`;
+const avatarPath=`/media/${avatarName}`;
+if (!existsSync(join(mediaDir,avatarName))) copyFileSync(avatarSource,join(mediaDir,avatarName));
+run('INSERT OR IGNORE INTO media_uploads(path,mime,license,attribution) VALUES (?,?,?,?)',avatarPath,'image/png','cc0','Camila fictícia · arte original HeyFit CC0');
+run('UPDATE members SET photo_path=? WHERE id=?',avatarPath,member.id);
 let campaign = get('SELECT id FROM campaigns WHERE title=?','Lambadão na segunda');
 const endCampaign = new Date(Date.parse(`${today}T12:00:00Z`)+365*86400000).toISOString().slice(0,10);
 if (!campaign) { const id=Number(run('INSERT INTO campaigns(title,message,start_date,end_date,priority,image_path) VALUES (?,?,?,?,?,?)','Lambadão na segunda','Toda segunda, às 18h, venha dançar com a professora Lia!',today,endCampaign,10,mediaPath).lastInsertRowid); campaign={id}; }
